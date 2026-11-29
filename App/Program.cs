@@ -37,6 +37,7 @@ internal static class Program
         var window = new Window
         {
             Title = "Library of Ruina · MOD 管理器",
+            Icon = LoadEmbeddedIcon(),
             Width = 1280,
             Height = 840,
             MinWidth = 760,
@@ -226,6 +227,23 @@ internal static class Program
             }
         };
         core.Navigate(origin + "index.html");
+    }
+
+    private static System.Windows.Media.Imaging.BitmapFrame? LoadEmbeddedIcon()
+    {
+        try
+        {
+            using Stream? stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Assets/AppIcon.ico");
+            if (stream is null) return null;
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            ms.Position = 0;
+            return System.Windows.Media.Imaging.BitmapFrame.Create(ms, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string ExtractEmbeddedWebAssets()
