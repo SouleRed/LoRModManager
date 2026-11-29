@@ -13,8 +13,8 @@ internal sealed record RemovalTarget(string Path, bool DeleteFiles, bool Unsubsc
 
 internal sealed partial class Library
 {
-    private string HistoryPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "LoRModManager", "History", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+    private string HistoryPath => Path.Combine(AppPaths.HistoryDirectory,
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(_game!).ToUpperInvariant()))) + ".json");
 
     private List<HistoryEntry> ReadHistory() => File.Exists(HistoryPath)

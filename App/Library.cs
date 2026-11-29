@@ -14,10 +14,8 @@ internal sealed record Scan(string Game, string Settings, Mod[] Mods, string[] E
 internal sealed partial class Library
 {
     private const string AppId = "1256670";
-    private static readonly string ConfigPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "LoRModManager", "config.json");
-    private static readonly string SettingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        "AppData", "LocalLow", "Project Moon", "LibraryOfRuina", "ModSetting.save");
+    private static string ConfigPath => AppPaths.ConfigPath;
+    private static string SettingsPath => AppPaths.SettingsPath;
     private string? _game = LoadSavedGame() ?? FindGame();
 
     private static string? LoadSavedGame()

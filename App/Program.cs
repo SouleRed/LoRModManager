@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
@@ -24,6 +25,7 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
+        RegisterSteamNativeResolver();
         var app = new Application();
         var view = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(19, 19, 18) };
         var frame = new Border
@@ -96,13 +98,13 @@ internal static class Program
         const string origin = "https://lor-manager.local/";
         var library = new Library();
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        var environment = await CoreWebView2Environment.CreateAsync(userDataFolder:
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LoRModManager", "WebView"));
+        string webRoot = ExtractEmbeddedWebAssets();
+        var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: AppPaths.WebViewDirectory);
         await view.EnsureCoreWebView2Async(environment);
         var core = view.CoreWebView2;
         core.Settings.AreDefaultContextMenusEnabled = false;
         core.Settings.AreHostObjectsAllowed = false;
-        core.SetVirtualHostNameToFolderMapping("lor-manager.local", Path.Combine(AppContext.BaseDirectory, "Web"), CoreWebView2HostResourceAccessKind.Deny);
+        core.SetVirtualHostNameToFolderMapping("lor-manager.local", webRoot, CoreWebView2HostResourceAccessKind.Deny);
         core.NavigationStarting += (_, e) => e.Cancel = !e.Uri.StartsWith(origin, StringComparison.Ordinal);
         core.NewWindowRequested += (_, e) => e.Handled = true;
         core.WebMessageReceived += async (_, e) =>
@@ -224,6 +226,83 @@ internal static class Program
             }
         };
         core.Navigate(origin + "index.html");
+    }
+
+    private static string ExtractEmbeddedWebAssets()
+    {
+        string targetRoot = Path.Combine(AppPaths.DataDirectory, "WebAssets");
+        Directory.CreateDirectory(targetRoot);
+        var assembly = Assembly.GetExecutingAssembly();
+        var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string resName in assembly.GetManifestResourceNames())
+        {
+            if (!resName.StartsWith("Web/", StringComparison.Ordinal)) continue;
+            string relative = resName["Web/".Length..].Replace('\\', '/').TrimStart('/');
+            if (string.IsNullOrEmpty(relative)) continue;
+
+            string destPath = Path.Combine(targetRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            expected.Add(Path.GetFullPath(destPath));
+            Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
+
+            using Stream src = assembly.GetManifestResourceStream(resName)!;
+            if (File.Exists(destPath) && new FileInfo(destPath).Length == src.Length)
+            {
+                using var existing = File.OpenRead(destPath);
+                if (StreamsEqual(src, existing)) continue;
+                src.Position = 0;
+            }
+            using var dst = File.Create(destPath);
+            src.CopyTo(dst);
+        }
+
+        // Remove stale hashed bundles left over from older versions.
+        foreach (string file in Directory.EnumerateFiles(targetRoot, "*", SearchOption.AllDirectories))
+        {
+            if (!expected.Contains(Path.GetFullPath(file)))
+            {
+                try { File.Delete(file); } catch { }
+            }
+        }
+        return targetRoot;
+    }
+
+    private static void RegisterSteamNativeResolver()
+    {
+        string nativeDir = Path.Combine(AppPaths.DataDirectory, "Native");
+        string dllPath = Path.Combine(nativeDir, "steam_api64.dll");
+        Directory.CreateDirectory(nativeDir);
+
+        var assembly = Assembly.GetExecutingAssembly();
+        using (Stream? src = assembly.GetManifestResourceStream("Native/steam_api64.dll"))
+        {
+            if (src is not null)
+            {
+                bool needsWrite = !File.Exists(dllPath) || new FileInfo(dllPath).Length != src.Length;
+                if (needsWrite)
+                {
+                    using var dst = File.Create(dllPath);
+                    src.CopyTo(dst);
+                }
+            }
+        }
+
+        NativeLibrary.SetDllImportResolver(typeof(Steamworks.SteamClient).Assembly, (name, _, _) =>
+            name.Contains("steam_api", StringComparison.OrdinalIgnoreCase) && File.Exists(dllPath)
+                ? NativeLibrary.Load(dllPath)
+                : IntPtr.Zero);
+    }
+
+    private static bool StreamsEqual(Stream a, Stream b)
+    {
+        byte[] bufA = new byte[4096], bufB = new byte[4096];
+        while (true)
+        {
+            int ra = a.Read(bufA), rb = b.Read(bufB);
+            if (ra != rb) return false;
+            if (ra == 0) return true;
+            if (!bufA.AsSpan(0, ra).SequenceEqual(bufB.AsSpan(0, rb))) return false;
+        }
     }
 
     private static IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
