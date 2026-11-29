@@ -1,0 +1,1 @@
+Steam integration reuses the Facepunch.Steamworks 2.3.3 Windows x64 binaries vendored by the sibling SteamworkUploader project. The managed DLL includes its query-language patch. The manager uses only client initialization, subscription state and unsubscribe APIs. See LICENSE.Facepunch.Steamworks.txt.

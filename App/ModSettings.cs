@@ -25,7 +25,9 @@ internal static class ModSettings
             if (key is "orders" or "lastActivated")
                 lists[key] = (item.GetArrayRecord("b") ?? throw new InvalidDataException($"缺少 {key} 列表。")).GetArray(typeof(object[])).Cast<PrimitiveTypeRecord<string>>().Select(record => record.Value).ToArray();
         }
-        return new(lists["orders"], lists["lastActivated"]);
+        return new(
+            lists.GetValueOrDefault("orders") ?? [],
+            lists.GetValueOrDefault("lastActivated") ?? []);
     }
 
     // The game accepts these two string lists in its original Sd.Di / Sd.Kv NRBF layout.
@@ -62,7 +64,4 @@ internal static class ModSettings
         w.Write((byte)11);                                     // MessageEnd
         return stream.ToArray();
     }
-
-    // Used only to match the on-disk class name in NrbfDecoder; no game code is loaded.
-    private sealed class KvPlaceholder { }
 }
