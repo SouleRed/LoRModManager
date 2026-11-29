@@ -279,19 +279,14 @@ internal sealed partial class Library
             throw new InvalidOperationException("请先选择有效的《废墟图书馆》安装目录。");
         if (Process.GetProcessesByName("LibraryOfRuina").Length > 0)
             throw new InvalidOperationException("《废墟图书馆》已在运行中。");
-        try
+        var psi = new ProcessStartInfo(Path.Combine(_game, "LibraryOfRuina.exe"))
         {
-            Process.Start(new ProcessStartInfo($"steam://run/{AppId}//-mod/") { UseShellExecute = true });
-        }
-        catch
-        {
-            var psi = new ProcessStartInfo(Path.Combine(_game, "LibraryOfRuina.exe"))
-            {
-                WorkingDirectory = _game,
-                UseShellExecute = false
-            };
-            psi.ArgumentList.Add("-mod");
-            Process.Start(psi);
-        }
+            WorkingDirectory = _game,
+            UseShellExecute = false
+        };
+        psi.ArgumentList.Add("-mod");
+        psi.Environment["SteamAppId"] = AppId;
+        psi.Environment["SteamGameId"] = AppId;
+        Process.Start(psi);
     }
 }
