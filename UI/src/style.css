@@ -1490,10 +1490,27 @@ input:focus {
   color: var(--text-gold);
 }
 
+.path-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
 .path-card-source {
   font-size: 10.5px;
   color: var(--faint);
   flex: none;
+}
+
+.path-card-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+  border-radius: 5px;
 }
 
 .path-text {

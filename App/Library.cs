@@ -89,6 +89,12 @@ internal sealed partial class Library
         return _coverCache.GetOrAdd((id, thumbnail), key => LoadCoverUncached(key.Id, key.Thumbnail));
     }
 
+    private const int ThumbnailWidth = 128;
+    private const int LargeImageFallbackWidth = 1024;
+    private const long MaxRawCoverBytes = 16L * 1024 * 1024;
+
+    private readonly record struct CoverCandidate(int Tier, string Path);
+
     private string? LoadCoverUncached(string id, bool thumbnail)
     {
         if (!_covers.TryGetValue(id, out var paths)) return null;
@@ -96,14 +102,23 @@ internal sealed partial class Library
         {
             try
             {
-                using var file = File.OpenRead(path);
+                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 string? mime = DetectImage(file);
                 if (thumbnail || mime is null)
                 {
-                    try { return MakePng(file, thumbnail); }
+                    try { return MakePng(file, thumbnail ? ThumbnailWidth : 0); }
                     catch (Exception ex) when (ex is NotSupportedException or FormatException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or IOException)
                     {
                         if (mime is null) continue;
+                    }
+                }
+
+                if (file.Length > MaxRawCoverBytes)
+                {
+                    try { return MakePng(file, thumbnail ? ThumbnailWidth : LargeImageFallbackWidth); }
+                    catch (Exception ex) when (ex is NotSupportedException or FormatException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or IOException)
+                    {
+                        continue;
                     }
                 }
 
@@ -113,17 +128,18 @@ internal sealed partial class Library
                 return $"data:{mime};base64,{Convert.ToBase64String(output.ToArray())}";
             }
             catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
         return null;
     }
 
-    private static string MakePng(Stream file, bool thumbnail)
+    private static string MakePng(Stream file, int decodeWidth)
     {
         file.Position = 0;
         var bitmap = new System.Windows.Media.Imaging.BitmapImage();
         bitmap.BeginInit();
         bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-        if (thumbnail) bitmap.DecodePixelWidth = 72;
+        if (decodeWidth > 0) bitmap.DecodePixelWidth = decodeWidth;
         bitmap.StreamSource = file;
         bitmap.EndInit();
         bitmap.Freeze();
@@ -149,33 +165,139 @@ internal sealed partial class Library
     }
 
     private static readonly string[] CoverExtensions = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif", ".ico", ".tif", ".tiff"];
+    private static readonly string[] StandardCoverStems = ["preview", "cover", "thumbnail", "thumb", "banner", "icon"];
 
-    private static string[] FindCovers(string folder, string? preview)
+    private static CoverCandidate[] FindCovers(string folder, string modId, string? preview)
     {
-        var results = new List<string>();
-        string? declaredName = null;
-        if (!string.IsNullOrWhiteSpace(preview))
+        string fullFolder = Path.GetFullPath(folder);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var results = new List<CoverCandidate>();
+
+        void Add(int tier, string path)
         {
-            string declared = preview.Trim().Trim('"');
-            string path = Path.GetFullPath(Path.Combine(folder, declared));
-            declaredName = Path.GetFileName(path);
-            if (File.Exists(path)) results.Add(path);
-            string local = Path.Combine(folder, declaredName);
-            if (File.Exists(local)) results.Add(local);
+            if (seen.Add(path)) results.Add(new CoverCandidate(tier, path));
         }
 
-        string[] names = ["preview", "cover", "thumbnail"];
-        if (!string.IsNullOrEmpty(declaredName))
-            names = [Path.GetFileNameWithoutExtension(declaredName), .. names];
+        var rootImages = EnumerateCoverImages(fullFolder);
 
-        var images = Directory.EnumerateFiles(folder)
-            .Where(path => CoverExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
-            .OrderBy(path => Array.FindIndex(CoverExtensions, extension => extension.Equals(Path.GetExtension(path), StringComparison.OrdinalIgnoreCase)))
-            .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        foreach (string name in names)
-            results.AddRange(images.Where(path => CoverStem(path).Equals(CoverStem(name), StringComparison.OrdinalIgnoreCase)));
-        return results.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        // Tier 1: exact standard cover stems in the MOD root directory
+        foreach (string standard in StandardCoverStems)
+        {
+            foreach (var image in rootImages)
+            {
+                if (image.Stem.Equals(standard, StringComparison.OrdinalIgnoreCase))
+                    Add(1, image.Path);
+            }
+        }
+
+        // Tier 2: common variant stems (preview*, *preview, cover*, *cover, thumb*, workshop*) and MOD ID / folder name
+        string folderName = Path.GetFileName(fullFolder);
+        foreach (var image in rootImages)
+        {
+            if (IsCoverVariantStem(image.Stem))
+                Add(2, image.Path);
+        }
+        foreach (string alias in new[] { modId, folderName })
+        {
+            if (string.IsNullOrWhiteSpace(alias)) continue;
+            string aliasStem = CoverStem(alias);
+            foreach (var image in rootImages)
+            {
+                if (image.Stem.Equals(aliasStem, StringComparison.OrdinalIgnoreCase))
+                    Add(2, image.Path);
+            }
+        }
+
+        // Tier 3: StageModInfo.xml <PreviewImage> as weak fallback, strictly confined within the MOD folder
+        if (!string.IsNullOrWhiteSpace(preview))
+        {
+            try
+            {
+                string declared = preview.Trim().Trim('"');
+                if (!declared.Contains("://", StringComparison.Ordinal))
+                {
+                    string candidate = Path.GetFullPath(Path.Combine(fullFolder, declared));
+                    if (IsPathInsideFolder(fullFolder, candidate))
+                    {
+                        if (File.Exists(candidate))
+                            Add(3, candidate);
+
+                        string? candidateDir = Path.GetDirectoryName(candidate);
+                        string candidateStem = CoverStem(candidate);
+                        if (!string.IsNullOrEmpty(candidateDir) &&
+                            !candidateDir.Equals(fullFolder, StringComparison.OrdinalIgnoreCase) &&
+                            Directory.Exists(candidateDir) &&
+                            !string.IsNullOrEmpty(candidateStem))
+                        {
+                            foreach (var image in EnumerateCoverImages(candidateDir))
+                            {
+                                if (image.Stem.Equals(candidateStem, StringComparison.OrdinalIgnoreCase))
+                                    Add(3, image.Path);
+                            }
+                        }
+                    }
+
+                    string declaredName = Path.GetFileName(declared);
+                    if (!string.IsNullOrEmpty(declaredName))
+                    {
+                        string local = Path.GetFullPath(Path.Combine(fullFolder, declaredName));
+                        if (IsPathInsideFolder(fullFolder, local) && File.Exists(local))
+                            Add(3, local);
+
+                        string declaredStem = CoverStem(declaredName);
+                        if (!string.IsNullOrEmpty(declaredStem))
+                        {
+                            foreach (var image in rootImages)
+                            {
+                                if (image.Stem.Equals(declaredStem, StringComparison.OrdinalIgnoreCase))
+                                    Add(3, image.Path);
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException)
+            {
+                // Ignore malformed <PreviewImage> values; never fail MOD scanning for a cover path.
+            }
+        }
+
+        // Tier 4: any remaining image in the MOD root directory
+        foreach (var image in rootImages)
+            Add(4, image.Path);
+
+        return results.ToArray();
+    }
+
+    private static (string Path, string Stem)[] EnumerateCoverImages(string directory)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(directory)
+                .Where(path => CoverExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
+                .OrderBy(path => Array.FindIndex(CoverExtensions, extension => extension.Equals(Path.GetExtension(path), StringComparison.OrdinalIgnoreCase)))
+                .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)
+                .Select(path => (Path: Path.GetFullPath(path), Stem: CoverStem(path)))
+                .ToArray();
+        }
+        catch (IOException) { return []; }
+        catch (UnauthorizedAccessException) { return []; }
+    }
+
+    private static bool IsCoverVariantStem(string stem) =>
+        stem.StartsWith("preview", StringComparison.OrdinalIgnoreCase) ||
+        stem.EndsWith("preview", StringComparison.OrdinalIgnoreCase) ||
+        stem.StartsWith("cover", StringComparison.OrdinalIgnoreCase) ||
+        stem.EndsWith("cover", StringComparison.OrdinalIgnoreCase) ||
+        stem.StartsWith("thumb", StringComparison.OrdinalIgnoreCase) ||
+        stem.StartsWith("workshop", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsPathInsideFolder(string fullFolder, string fullCandidate)
+    {
+        string prefix = fullFolder.EndsWith(Path.DirectorySeparatorChar)
+            ? fullFolder
+            : fullFolder + Path.DirectorySeparatorChar;
+        return fullCandidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string CoverStem(string path)
@@ -191,7 +313,7 @@ internal sealed partial class Library
         var selection = ModSettings.Read(SettingsPath);
         if (_game is null) return new("", SettingsPath, [], [], []);
         string workshop = Path.GetFullPath(Path.Combine(_game, "..", "..", "workshop", "content", AppId));
-        var found = new Dictionary<string, List<(string Path, string Source, string Title, string Description, string[] Covers)>>(StringComparer.Ordinal);
+        var found = new Dictionary<string, List<(string Path, string Source, string Title, string Description, CoverCandidate[] Covers)>>(StringComparer.Ordinal);
         var errors = new List<string>();
         foreach (var (root, isWorkshopRoot) in new[]
         {
@@ -211,7 +333,7 @@ internal sealed partial class Library
                     if (id is "" or "-1") id = Path.GetFileName(folder);
                     string title = metadata.Element("Title")?.Value ?? id;
                     string description = metadata.Element("Description")?.Value ?? "";
-                    var covers = FindCovers(folder, metadata.Element("PreviewImage")?.Value);
+                    var covers = FindCovers(folder, id, metadata.Element("PreviewImage")?.Value);
                     string source = isWorkshopRoot && ParseWorkshopFolderId(folder) is not null ? "工坊" : "本地";
                     if (!found.TryGetValue(id, out var copies)) found[id] = copies = [];
                     copies.Add((folder, source, title, description, covers));
@@ -222,6 +344,18 @@ internal sealed partial class Library
                 }
             }
         }
+
+        var mergedCovers = found.ToDictionary(
+            entry => entry.Key,
+            entry => entry.Value
+                .SelectMany((copy, copyIndex) => copy.Covers.Select((candidate, itemIndex) => (candidate.Tier, CopyIndex: copyIndex, ItemIndex: itemIndex, candidate.Path)))
+                .OrderBy(item => item.Tier)
+                .ThenBy(item => item.CopyIndex)
+                .ThenBy(item => item.ItemIndex)
+                .Select(item => item.Path)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray(),
+            StringComparer.Ordinal);
 
         var history = ReadHistory();
         var installed = found.SelectMany(group => group.Value.Select(copy =>
@@ -236,9 +370,9 @@ internal sealed partial class Library
                 return new Mod(id, history.LastOrDefault(entry => entry.Id == id)?.Title ?? id, "", [], [], null, enabled.Contains(id), Math.Max(1, selection.Orders.Count(x => x == id)));
             var first = copies[0];
             return new Mod(id, first.Title, first.Description, copies.Select(x => x.Path).ToArray(),
-                copies.Select(x => x.Source).ToArray(), first.Covers.FirstOrDefault(), enabled.Contains(id), copies.Count);
+                copies.Select(x => x.Source).ToArray(), mergedCovers[id].FirstOrDefault(), enabled.Contains(id), copies.Count);
         }).ToArray();
-        _covers = found.ToDictionary(entry => entry.Key, entry => entry.Value[0].Covers, StringComparer.Ordinal);
+        _covers = mergedCovers;
         _knownModPaths = found.Values.SelectMany(list => list.Select(copy => Path.GetFullPath(copy.Path))).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _coverCache.Clear();
         return new(_game, SettingsPath, mods, errors.ToArray(), history.Where(entry => entry.MissingSince.HasValue).OrderByDescending(entry => entry.MissingSince).ToArray());

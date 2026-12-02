@@ -204,7 +204,19 @@ async function copyId(id: string) {
               <div v-for="(path, index) in info.paths" :key="path" class="path-card">
                 <div class="path-card-head">
                   <strong>{{ info.paths.length > 1 ? `${info.sources[index]}副本 #${index + 1}` : '安装路径' }}</strong>
-                  <span class="path-card-source">{{ info.sources[index] }}</span>
+                  <div class="path-card-actions">
+                    <span class="path-card-source">{{ info.sources[index] }}</span>
+                    <button
+                      v-if="info.paths.length > 1"
+                      type="button"
+                      class="btn-ghost path-card-open"
+                      title="打开此副本目录"
+                      @click="emit('openFolder', path)"
+                    >
+                      <Icon name="folder" :size="12" />
+                      <span>打开</span>
+                    </button>
+                  </div>
                 </div>
                 <span class="path-text">{{ path }}</span>
               </div>
