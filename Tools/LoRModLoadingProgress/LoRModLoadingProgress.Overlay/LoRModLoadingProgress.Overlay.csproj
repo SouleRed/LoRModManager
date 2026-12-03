@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>LoRModLoadingProgress.Overlay</AssemblyName>
+    <RootNamespace>LoRModLoadingProgress.Overlay</RootNamespace>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>LoRModLoadingProgress.Doorstop</AssemblyName>
+    <RootNamespace>Doorstop</RootNamespace>
+  </PropertyGroup>
+</Project>

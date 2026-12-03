@@ -29,3 +29,14 @@ dotnet build App -c Release
 选中 MOD 后，从右侧打开「移除 MOD」。可按安装副本删除目录（移入回收站）、取消已确认的工坊订阅，或清除包 ID 对应的游戏排序和启停记录。移除前请关闭游戏，并先处理其他待应用修改。取消订阅需要 Steam 客户端已登录。
 
 「缺失记录」来自当前游戏配置。「卸载历史」保留管理器见过的目录及其最后已知元数据，即使游戏配置已经清理也可查看；从历史页清除只影响管理器。对于管理器首次扫描之前就缺失的 MOD，只能显示游戏配置中提供的包 ID。
+
+## 辅助工具：MOD 加载进度条（`Tools/LoRModLoadingProgress`）
+
+位于 [Tools/LoRModLoadingProgress](Tools/LoRModLoadingProgress/README.md) 的独立配套工具，以零侵入方式观测《废墟图书馆》原生同步 MOD 加载过程，并通过独立 WPF 浮窗实时展示两遍覆盖式进度格、按 MOD 聚合的耗时排行以及问题日志，支持 BepInEx 插件与 Standalone（Doorstop）双模式安装。
+
+构建配套工具与单文件安装器：
+
+```powershell
+cd Tools\LoRModLoadingProgress
+.\Build.ps1
+```
